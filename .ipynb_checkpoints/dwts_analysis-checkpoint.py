@@ -12,7 +12,7 @@ LOCAL = "2026_MCM_Problem_C_Data.csv"          # keep this file in the same fold
 raw = pd.read_csv(LOCAL if os.path.exists(LOCAL) else URL, encoding="utf-8-sig")
 print(raw.shape, "| seasons", raw.season.min(), "-", raw.season.max())
 
-
+# Cleaning the dataset: Pro names
 def clean_pro(name):
     name = re.sub(r"\s*\(.*?\)", "", name)          # drop "(X week 9)"
     name = name.split("/")[0].strip()                # "Emma Slater/Kaitlyn..." -> Emma Slater
@@ -24,6 +24,7 @@ df = raw.copy()
 df["pro"] = df.ballroom_partner.map(clean_pro)
 df["celeb_id"] = df.celebrity_name + " (S" + df.season.astype(str) + ")"
 
+# Cleaning the dataset: Eliminated weeks, percent of max score, one row per celebrity-week
 rows = []
 for w in range(1, 12):
     cols = [f"week{w}_judge{j}_score" for j in range(1, 5)]
@@ -35,6 +36,7 @@ for w in range(1, 12):
     rows.append(t)
 long = pd.concat(rows).dropna(subset=["pct"])
 
+# Cleaning the dataset: Celebs with 4+ weeks, pros with 4+ seasons
 long = long[long.groupby("celeb_id").week.transform("count") >= 4]          # >= 4 weeks
 seasons_per_pro = long.groupby("pro").season.nunique()
 long = long[long.pro.isin(seasons_per_pro[seasons_per_pro >= 4].index)]    # pros with >= 4 seasons
@@ -45,10 +47,10 @@ long["season_c"] = (long.season - long.season.mean()) / 10
 print(f"{len(long):,} celebrity-weeks | {long.celeb_id.nunique()} celebrities | {long.pro.nunique()} pros")
 print(f"{(long.pct > 100).sum()} weekly scores above 100% (bonus points)")
 
+# Save the cleaned dataset
+long.to_csv("dwts_clean_dataset.csv", index=False)
 
-long.to_csv("dwts_clean_long.csv", index=False)
-
-# Average score by week: confirms that everyone improves over a season
+# FIGURE 1: Average score by week
 fig, ax = plt.subplots(figsize=(6, 3.5))
 long.groupby("week").pct.mean().plot(marker="o", ax=ax, color="#2a6f97")
 ax.set(xlabel="Week", ylabel="Mean judges' score (% of max)", title="Scores rise over a season on average")
@@ -64,12 +66,14 @@ m_full  = fit(F, "~wk", VC)     # + pro level and growth
 
 print(m_full.summary().tables[1])
 
+
 def lrt(small, big, df):
     stat = 2 * (big.llf - small.llf); return stat, stats.chi2.sf(stat, df)
 
 for name, a, b, d in [("Pro level effect", m_celeb, m_level, 1), ("Pro growth effect", m_level, m_full, 2)]:
     s, p = lrt(a, b, d); print(f"{name:18s} LR = {s:5.1f}   p = {p:.1e}")
 
+#FIGURE 2: Variance
 G = m_full.cov_re.values; v_celeb = m_full.vcomp[0]; v_resid = m_full.scale
 v_pro = G[0, 0]; total = v_pro + v_celeb + v_resid
 share = pd.Series({"Pro": v_pro/total, "Celebrity": v_celeb/total, "Week-to-week noise": v_resid/total})
@@ -94,6 +98,8 @@ for pro, g in long.groupby("pro"):
     rows.append(dict(pro=pro, seasons=g.season.nunique(),
                      level=b[0], level_se=np.sqrt(cov[0,0]),
                      growth=b[1]/5, growth_se=np.sqrt(cov[1,1])/5))
+
+#FIGURE 3: Level and growth effect
 eff = pd.DataFrame(rows)
 for k in ["level", "growth"]:
     eff[k+"_lo"] = eff[k] - 1.96*eff[k+"_se"]; eff[k+"_hi"] = eff[k] + 1.96*eff[k+"_se"]
@@ -121,15 +127,11 @@ print("Reliable LEVEL effects:\n", eff[eff.level_reliable][["pro","level","level
 print("\nReliable GROWTH effects:\n", eff[eff.growth_reliable][["pro","growth","growth_lo","growth_hi"]].round(2).to_string(index=False))
 print("\nCorrelation between pro level and growth:", round(eff.level.corr(eff.growth), 2))
 
-top = long.celebrity_industry.str.title().value_counts().index[:6]
-adj = long.assign(industry=np.where(long.celebrity_industry.str.title().isin(top), long.celebrity_industry.str.title(), "Other"))
-variants = {
-    "Baseline": m_full,
-    "Adjust for celebrity industry": fit(F + " + C(industry)", "~wk", VC, adj),
-    "Drop scores > 100%": fit(F, "~wk", VC, long[long.pct <= 100]),
-}
+# Robustness check: drop scores above 100% (bonus points)
+m_cap = fit(F, "~wk", VC, long[long.pct <= 100])
+variants = {"Baseline": m_full, "Drop scores > 100%": m_cap}
 out = []
 for name, m in variants.items():
     g_, vc_, ve_ = m.cov_re.values, m.vcomp[0], m.scale; t = g_[0,0] + vc_ + ve_
-    out.append(dict(model=name, pro_share=g_[0,0]/t, celeb_share=vc_/t, noise_share=ve_/t, pro_growth_sd_per_wk=np.sqrt(g_[1,1])/5))
+    out.append(dict(model=name, pro_share_week1=g_[0,0]/t, celeb_share_week1=vc_/t, noise_share_week1=ve_/t, pro_growth_sd_per_wk=np.sqrt(g_[1,1])/5))
 print(pd.DataFrame(out).round(3).to_string(index=False))
