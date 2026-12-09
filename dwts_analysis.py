@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import statsmodels.formula.api as smf
 from scipy import stats
 
+# Dataset source
 URL = "http://www.contest.comap.com/undergraduate/contests/mcm/contests/2026/problems/2026_MCM_Problem_C_Data.csv"
 import os
 LOCAL = "2026_MCM_Problem_C_Data.csv"          # keep this file in the same folder as the notebook
@@ -73,16 +74,16 @@ def lrt(small, big, df):
 for name, a, b, d in [("Pro level effect", m_celeb, m_level, 1), ("Pro growth effect", m_level, m_full, 2)]:
     s, p = lrt(a, b, d); print(f"{name:18s} LR = {s:5.1f}   p = {p:.1e}")
 
-#FIGURE 2: Variance
+# FIGURE 2: Variance
 G = m_full.cov_re.values; v_celeb = m_full.vcomp[0]; v_resid = m_full.scale
 
-# Pro variance depends on the week: level variance + growth differences that accumulate over the season
+# Pro variance 
 weeks = np.arange(1, 12); w = (weeks - 1) / 5
 v_pro = G[0, 0] + 2 * w * G[0, 1] + w**2 * G[1, 1]
 total = v_pro + v_celeb + v_resid
 by_week = pd.DataFrame({"Pro": v_pro/total, "Celebrity": v_celeb/total, "Week-to-week noise": v_resid/total}, index=weeks)
 
-# Season-wide share: average over the weeks actually observed (weighted by number of scores)
+# Average over the weeks actually observed 
 n_w = long.groupby("week").size().reindex(weeks).values
 season = (by_week.mul(n_w, axis=0).sum() / n_w.sum())
 
@@ -99,7 +100,7 @@ axes[1].set_xticks(weeks); axes[1].legend(loc="upper left", fontsize=8)
 for ax in axes: ax.spines[["top","right"]].set_visible(False)
 plt.tight_layout(); plt.savefig("fig2_variance_share.png", dpi=150, bbox_inches="tight"); plt.close()
 
-#FIGURE 3: Level and growth effect
+# FIGURE 3: Level and growth effect
 print(f"Average improvement: {m_full.fe_params['wk']/5:.2f} points/week")
 print(f"Pro growth varies with SD = {np.sqrt(G[1,1])/5:.2f} points/week around that average")
 
