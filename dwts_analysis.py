@@ -75,19 +75,36 @@ for name, a, b, d in [("Pro level effect", m_celeb, m_level, 1), ("Pro growth ef
 
 #FIGURE 2: Variance
 G = m_full.cov_re.values; v_celeb = m_full.vcomp[0]; v_resid = m_full.scale
-v_pro = G[0, 0]; total = v_pro + v_celeb + v_resid
-share = pd.Series({"Pro": v_pro/total, "Celebrity": v_celeb/total, "Week-to-week noise": v_resid/total})
 
-fig, ax = plt.subplots(figsize=(6, 3.5))
-bars = ax.bar(share.index, share.values*100, color=["#e07a5f", "#2a6f97", "#b8b8b8"])
-for b, v in zip(bars, share.values): ax.text(b.get_x()+b.get_width()/2, v*100+1, f"{v:.0%}", ha="center")
-ax.set(ylabel="% of score variance", title="Who explains the score? (variance in week-1 level)", ylim=(0, 60))
-ax.spines[["top","right"]].set_visible(False); plt.tight_layout(); plt.savefig("fig2_variance_share.png", dpi=150, bbox_inches="tight"); plt.close()
+# Pro variance depends on the week: level variance + growth differences that accumulate over the season
+weeks = np.arange(1, 12); w = (weeks - 1) / 5
+v_pro = G[0, 0] + 2 * w * G[0, 1] + w**2 * G[1, 1]
+total = v_pro + v_celeb + v_resid
+by_week = pd.DataFrame({"Pro": v_pro/total, "Celebrity": v_celeb/total, "Week-to-week noise": v_resid/total}, index=weeks)
 
+# Season-wide share: average over the weeks actually observed (weighted by number of scores)
+n_w = long.groupby("week").size().reindex(weeks).values
+season = (by_week.mul(n_w, axis=0).sum() / n_w.sum())
+
+fig, axes = plt.subplots(1, 2, figsize=(12, 4), gridspec_kw={"width_ratios": [1, 2]})
+cols = ["#e07a5f", "#2a6f97", "#b8b8b8"]
+bars = axes[0].bar(season.index, season.values*100, color=cols)
+for b, v in zip(bars, season.values): axes[0].text(b.get_x()+b.get_width()/2, v*100+1, f"{v:.0%}", ha="center")
+axes[0].set(ylabel="% of score variance", title="Whole season (weighted average)", ylim=(0, 60))
+axes[0].tick_params(axis="x", labelsize=8)
+
+axes[1].stackplot(weeks, (by_week.T*100).values, labels=by_week.columns, colors=cols, alpha=.9)
+axes[1].set(xlabel="Week", ylabel="% of score variance", title="How the split changes through the season", xlim=(1, 11), ylim=(0, 100))
+axes[1].set_xticks(weeks); axes[1].legend(loc="upper left", fontsize=8)
+for ax in axes: ax.spines[["top","right"]].set_visible(False)
+plt.tight_layout(); plt.savefig("fig2_variance_share.png", dpi=150, bbox_inches="tight"); plt.close()
+
+#FIGURE 3: Level and growth effect
 print(f"Average improvement: {m_full.fe_params['wk']/5:.2f} points/week")
 print(f"Pro growth varies with SD = {np.sqrt(G[1,1])/5:.2f} points/week around that average")
 
-fe, rows = m_full.fe_params, []
+# Pro effects: estimate each pro's level and growth, with 95% intervals
+fe, effect_rows = m_full.fe_params, []
 for pro, g in long.groupby("pro"):
     Z = np.column_stack([np.ones(len(g)), g.wk])
     D = pd.get_dummies(g.celeb_id).values.astype(float)
@@ -95,12 +112,10 @@ for pro, g in long.groupby("pro"):
     r = g.pct.values - (fe["Intercept"] + fe["wk"]*g.wk.values + fe["season_c"]*g.season_c.values)
     Vi = np.linalg.inv(V)
     b, cov = G @ Z.T @ Vi @ r, G - G @ Z.T @ Vi @ Z @ G
-    rows.append(dict(pro=pro, seasons=g.season.nunique(),
-                     level=b[0], level_se=np.sqrt(cov[0,0]),
-                     growth=b[1]/5, growth_se=np.sqrt(cov[1,1])/5))
-
-#FIGURE 3: Level and growth effect
-eff = pd.DataFrame(rows)
+    effect_rows.append(dict(pro=pro, seasons=g.season.nunique(),
+                            level=b[0], level_se=np.sqrt(cov[0,0]),
+                            growth=b[1]/5, growth_se=np.sqrt(cov[1,1])/5))
+eff = pd.DataFrame(effect_rows)
 for k in ["level", "growth"]:
     eff[k+"_lo"] = eff[k] - 1.96*eff[k+"_se"]; eff[k+"_hi"] = eff[k] + 1.96*eff[k+"_se"]
     eff[k+"_reliable"] = (eff[k+"_lo"] > 0) | (eff[k+"_hi"] < 0)
